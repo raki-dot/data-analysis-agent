@@ -2,7 +2,7 @@
 
 输入一句人话，Agent 自己规划、调工具查数、画图、给结论的演示项目。
 
-> 诚实说明：这是一个 demo / 原型项目，不是已上线产品。数据是真实公开数据（UCI Online Retail II，`data/sales.csv` 10,000 行抽样，2009-12 至 2010-12，金额为英镑 £，见 data/README.md）；业务规则文档（`docs/*.md`）是示例规则，不是任何真实公司的业务数据或政策。代码在 Agent 工具辅助下编写，我能读懂并讲清每一步逻辑。真 LLM 版（见下）已实现 Function Calling，Odyfree 的模型已实测能返回正确的工具调用 JSON；Agent 全流程端到端已用 Odyfree 跑过，三条问题都通过过，但不是同一次运行、同个模型一次跑通 3/3（上游渠道当天有配额限制，见“真 LLM 版”一节的实测记录）。
+> 诚实说明：这是一个 demo / 原型项目，网页版已部署上线、可在线试用（https://data-a-jyied5g4rnvp2mwufe85cs.streamlit.app/）。数据是真实公开数据（UCI Online Retail II，`data/sales.csv` 10,000 行抽样，2009-12 至 2010-12，金额为英镑 £，见 data/README.md）；业务规则文档（`docs/*.md`）是示例规则，不是任何真实公司的业务数据或政策。代码在 Agent 工具辅助下编写，我能读懂并讲清每一步逻辑。真 LLM 版（见下）已实现 Function Calling，Odyfree 的模型已实测能返回正确的工具调用 JSON；Agent 全流程端到端已用 Odyfree 跑过，三条问题都通过过，但不是同一次运行、同个模型一次跑通 3/3（上游渠道当天有配额限制，见“真 LLM 版”一节的实测记录）。
 
 ## 加深版 v2（2026-12-09，三条都加了）
 
@@ -14,7 +14,7 @@
 - **老实说（v2 当时）**：v2 是 TF-IDF 向量检索，**不是** Embedding，没有 Milvus / FAISS，
   也没有 sentence-transformers。**v3 已换成真 Embedding + FAISS，见下文“生产加固 v3”。**
 - 新工具 `rag_search_v2`（`tools.py` 已接线）：`{"query": "..."}`，返回 `[来源#块号] 文本 (score=...)`。旧 `rag_search` 仍在，仅作兜底。
-- 评测 `eval/`：20 道题（10 道检索题 + 10 道端到端题），`python eval/run_eval.py` 一次跑通，输出 `eval/eval_results.json` + `eval/eval.md`。v2 实测数字（2026-12-09，demo 模式）：检索 recall@3 **100%（10/10）**，关键词命中率 100%，端到端工具调用准确率 **100%（10/10）**，端到端通过率 **100%（10/10）**；LLM 模式因无 Key 已跳过，未测。**v3 已用 Embedding 版重测，recall@3 为 80%（8/10），见“生产加固 v3”。**
+- 评测 `eval/`：20 道题（10 道检索题 + 10 道端到端题），`python eval/run_eval.py` 一次跑通，输出 `eval/eval_results.json` + `eval/eval.md`。v2 实测数字（2026-12-09，demo 模式）：检索 recall@3 **100%（10/10）**，关键词命中率 100%，端到端工具调用准确率 **100%（10/10）**，端到端通过率 **100%（10/10）**；LLM 模式因无 Key 已跳过，未测。**v3 已用 Embedding 版重测，recall@3 为 90%（9/10），关键词命中率 80%（8/10），见“生产加固 v3”。**
 
 ### 2. 真实大数据集 + 业务分析
 
@@ -112,10 +112,11 @@ agent.py（ReAct 主循环：Thought -> Action -> Observation，最多 8 步；
    |          LLM 返回 JSON 后经 parse_and_validate() 校验，
    |          无效时带错误原因纠错重试最多 2 次
    |
-   +-- tools.py（4 个工具，执行前经 validate_tool_args() 按 JSON Schema 校验）
+   +-- tools.py（5 个工具，执行前经 validate_tool_args() 按 JSON Schema 校验）
         |-- sql_query：只读 SQL，SQLite 内存库，禁止 INSERT/UPDATE/DELETE/DROP
         |-- pandas_analyze：按品类 / 按月 / Top 商品分组汇总
-        |-- rag_search：关键词检索 docs/*.md 业务文档（不是向量检索，见下）
+        |-- rag_search：关键词匹配检索 docs/*.md，仅作兜底（不是向量检索）
+        |-- rag_search_v2：Embedding（all-MiniLM-L6-v2，384 维）+ FAISS + BM25 混合检索 docs/*.md，带来源、块号和分数
         |-- chart：matplotlib 画图，保存到 output/chart.png
 ```
 
@@ -270,7 +271,7 @@ LLM 走 OpenAI 兼容接口，只用标准库 `urllib`，没有装 LangChain 这
 
 - 演示版 DemoPlanner 是关键词规则，不是真的 LLM 推理；“最近 3 个月”这类问题会返回完整 13 个月趋势，没有做日期过滤。
 - 真 LLM 版已实现 Function Calling + 纠错重试，三条问题都用 Odyfree 跑通过，但不是同一次运行、同个模型一次跑通 3/3（上游配额与 503/502/429，见“真 LLM 版”一节）。
-- `rag_search_v2` 主路是真 Embedding + FAISS + BM25，但英文 Embedding 模型对中文同义词召回仍有短板，评测 recall@3 为 80%（8/10），不是 100%。
+- `rag_search_v2` 主路是真 Embedding + FAISS + BM25，但英文 Embedding 模型对中文同义词召回仍有短板，评测 recall@3 为 90%（9/10），不是 100%。
 - 图表品类名是英文（Home Decor 等，原始数据就是英文），数据本身不变。
 - 网页版已上线（https://data-a-jyied5g4rnvp2mwufe85cs.streamlit.app/ ），免费版久不用会休眠，唤醒约 30–60 秒。
 - 品类为关键词映射近似分类，“Other”占 24.7%，“Manual”不是商品，2010-12 是不完整月。
@@ -278,5 +279,5 @@ LLM 走 OpenAI 兼容接口，只用标准库 `urllib`，没有装 LangChain 这
 
 ## 简历上怎么写（可直接复制）
 
-- 独立开发数据分析 Agent（Python）：手写 ReAct 循环（最多 8 步、重规划最多 3 次防死循环），真 LLM Function Calling——把 5 个工具的 JSON Schema 发给模型，模型返回 JSON 选工具，解析校验失败时纠错重试最多 2 次；封装 SQL 查询、Pandas 分析、向量 RAG 检索、图表生成 5 个工具，支持自然语言提问查数、出图并给出结论；执行前按 JSON Schema 校验参数，写操作导出报告前需人工确认；每步 Thought / Action / Observation 写进 trace.jsonl 可复盘；另有 Streamlit 网页版已上线可在线试用。
+- 独立开发数据分析 Agent（Python）：手写 ReAct 循环（最多 8 步、重规划最多 3 次防死循环），真 LLM Function Calling——把 5 个工具的 JSON Schema 发给模型，模型返回 JSON 选工具，解析校验失败时纠错重试最多 2 次；封装 SQL 查询、Pandas 分析、RAG 检索（关键词兜底 rag_search + Embedding 向量版 rag_search_v2）、图表生成共 5 个工具，支持自然语言提问查数、出图并给出结论；执行前按 JSON Schema 校验参数，写操作导出报告前需人工确认；每步 Thought / Action / Observation 写进 trace.jsonl 可复盘；另有 Streamlit 网页版已上线可在线试用。
 - UCI Online Retail II 真实数据 10,000 行（2009-12 至 2010-12，总销售额 £209,459.34）上实测：品类第一 Home Decor £47,832.31（有名品类），最好月份 2010-10 £28,844.42；RAG 用 Embedding（all-MiniLM-L6-v2）+ FAISS 向量库 + BM25 混合检索，20 道评测题检索 recall@3 90%、端到端通过率 100%（demo 模式，见 eval/eval.md）；加固：可选密码门禁、会话隔离、结构化日志、限速与上游 503 回退；项目已开源在 GitHub（demo / 原型，Agent 工具辅助编写，能读懂并讲清逻辑）。
