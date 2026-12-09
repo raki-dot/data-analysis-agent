@@ -2,7 +2,7 @@
 
 输入一句人话，Agent 自己规划、调工具查数、画图、给结论的演示项目。
 
-> 诚实说明：这是一个 demo / 原型项目，不是已上线产品。数据是真实公开数据（UCI Online Retail II，`data/sales.csv` 10,000 行抽样，2009-12 至 2010-12，金额为英镑 £，见 data/README.md）；业务规则文档（`docs/*.md`）是示例规则，不是任何真实公司的业务数据或政策。代码在 Agent 工具辅助下编写，我能读懂并讲清每一步逻辑。真 LLM 版（见下）已实现 Function Calling，Odyfree 的模型已实测能返回正确的工具调用 JSON，但还没有用它跑通 Agent 全流程端到端，见“真 LLM 版”一节。
+> 诚实说明：这是一个 demo / 原型项目，不是已上线产品。数据是真实公开数据（UCI Online Retail II，`data/sales.csv` 10,000 行抽样，2009-12 至 2010-12，金额为英镑 £，见 data/README.md）；业务规则文档（`docs/*.md`）是示例规则，不是任何真实公司的业务数据或政策。代码在 Agent 工具辅助下编写，我能读懂并讲清每一步逻辑。真 LLM 版（见下）已实现 Function Calling，Odyfree 的模型已实测能返回正确的工具调用 JSON；Agent 全流程端到端已用 Odyfree 跑过，三条问题都通过过，但不是同一次运行、同个模型一次跑通 3/3（上游渠道当天有配额限制，见“真 LLM 版”一节的实测记录）。
 
 ## 加深版 v2（2026-12-09，三条都加了）
 
@@ -27,7 +27,7 @@
 ### 3. 网页版 Streamlit（可在线试用）
 
 - `app_streamlit.py`：提问框 + 3 个示例问题按钮，默认演示模式（无 Key 可试），展示最终答案、每步 Thought / Action / Observation、RAG 来源、生成的图表，可下载 trace.jsonl。本地运行：`streamlit run app_streamlit.py`，打开 http://localhost:8501 。系统 Python 受 PEP 668 保护，直接 `pip install streamlit` 会被拒绝，部署/安装细节见 DEPLOY.md。
-- `DEPLOY.md`：Streamlit Community Cloud 免费部署精确步骤（先推 GitHub → share.streamlit.io → New app → 仓库 `raki-dot/data-analysis-agent`、分支 `main`、主文件 `app_streamlit.py` → Secrets 里配 `ODYFREE_API_KEY` → Deploy）。**部署本身本次未做**：没有推 GitHub，也没有创建云账号。
+- `DEPLOY.md`：Streamlit Community Cloud 免费部署精确步骤（先推 GitHub → share.streamlit.io → New app → 仓库 `raki-dot/data-analysis-agent`、分支 `main`、主文件 `app_streamlit.py` → Secrets 里配 `ODYFREE_API_KEY` → Deploy）。代码已推到 GitHub；**Streamlit 云端部署本身未做**，没有创建云账号。
 
 ## 它能做什么
 
@@ -49,7 +49,7 @@ Agent：Thought -> pandas_analyze 按品类汇总 -> Thought -> chart 画柱状�
 app.py（命令行入口，Human-in-the-loop 确认导出）
    |
    v
-agent.py（ReAct 主循环：Thought -> Action -> Observation，最多 5 步；
+agent.py（ReAct 主循环：Thought -> Action -> Observation，最多 8 步；
           每步写 output/trace.jsonl，重复步骤触发重规划最多 3 次）
    |
    +-- llm.py（规划器：有 Key 走 LLMPlanner 真 Function Calling；
@@ -104,21 +104,32 @@ python app.py "帮我查一下退货规则" --yes
 `_resolve_provider()`）。每一步的 Thought / Action / Observation 都会写进
 `output/trace.jsonl`，跑完可以直接打开复盘。
 
-### 还没有用真实 Key 验证过什么
+### 真 LLM 端到端实测记录（2026-12-09，老实写，不报喜不报忧）
 
-- Odyfree 已实测可用：模型列表返回 24 个 Gemini 模型，`gemini-4-hydrogen-原生1M支持工具`
-  调 `/v1/chat/completions` 返回“测试”，总 73 tokens；用 Agent 的 ReAct JSON 提示词
-  实测返回了正确的工具调用 JSON，`pandas_analyze`，`mode` 为 `by_category`，总 458 tokens。
-  但还没有用它跑通 Agent 全流程端到端（三条问题不加 `--demo`），填好 `.env` 后按上面
-  三条命令跑，跑通了再在简历上写“真 LLM 已实测”。
-- 旧 Gemini Key 已失效（401，服务账号被删），Apihub 当天返回过 530，所以没有拿死 Key 去硬调，
-  也没有声称“真 LLM 已实测通过”。
-- 用新 Key 验证时就跑上面三条不加 `--demo` 的命令：第一条能正常调
-  `pandas_analyze` + `chart` 并给出“Other £51,793.23 最高（有名品类第一 Home Decor £47,832.31）”，
-  第二条能调 `pandas_analyze` + `chart` 给出月度趋势，
-  第三条能调 `rag_search` 给出退货规则，就说明端到端通了。
-  如果接口报 401，先检查 Key 是否填对、是否走错了 base_url；
-  如果 Apihub 报 403 error 1010，先检查请求有没有带 `User-Agent: curl/8.5.0`。
+- 三条问题（不加 `--demo`，走 Odyfree）在 2026-12-09 都通过过，但**不是同一次
+  运行、同一个模型一次跑通 3/3**，所以简历上不要写“真 LLM 端到端 3/3 一次通过”：
+  - Q1“哪个品类销售额最高？”：用 `gemini-4-hydrogen-原生1M支持工具` 通过，
+    2 步（`pandas_analyze by_category` → 结论），答对 Other £51,793.23，
+    有名品类第一 Home Decor £47,832.31。
+  - Q2“最近几个月销售额趋势如何？”：用 `gemini-4-hydrogen-单u1M支持工具`
+    通过，2 步（`pandas_analyze monthly_trend` → 结论），月度数字全对，
+    还自己点出 2010-12 数据不完整。
+  - Q3“未开封商品几天内可以退货？”：用 `gemini-4-hydrogen-单u1M支持工具`
+    通过，`rag_search_v2` 检索后答对 7 天内可退货，需保留小票。
+- 上游很不稳（这是 Odyfree 渠道的问题，不是代码问题），同一天实测到过三种失败：
+  - 503 `upstream_overloaded`（“谷歌算力爆炸中，请稍后重试”）；
+  - 502 Bad gateway；
+  - 429 `user_quota_exceeded`：`gemini-4-hydrogen-原生1M` 渠道当天调用次数
+    用完（20/20），报错明确建议“明天再试或切换其他模型/单u渠道”。
+    当天换 `gemini-4-hydrogen-单u1M支持工具` 后 Q2、Q3 就通过了。
+    如果你跑的时候报 429，先换模型再试：把 `.env` 里的 `ODYFREE_MODEL`
+    改成 `gemini-4-hydrogen-单u1M支持工具`。
+- 代码层面的修复（2026-12-09）：`agent.py` 最大步数从 5 步放宽到 8 步，
+  步数跑满时用最后一次数据类 Observation 拼最终答案（而不是直接说“没有信息”），
+  这个收尾在实测里触发过一次并给出了月度数据；`llm.py` 的系统提示词加了
+  “品类/趋势问题直接调 pandas_analyze，不要先探表结构；拿到完整表格后下
+  一步就收尾”的指引，实测里 Q1、Q2 都只用了 2 步。
+- 旧 Gemini Key 已失效（401，服务账号被删），Apihub 当天返回过 530，所以没有拿死 Key 去硬调。
 - 用 mock 测试验证过的部分（见 `tests/test_llm_parsing.py`）：
   合法 JSON 能正常解析、非法 JSON / 未知工具 / 参数缺字段时能纠错重试、
   多次无效后能安全收尾不崩溃、接口报错时能安全收尾不崩溃。
@@ -177,7 +188,7 @@ LLM 走 OpenAI 兼容接口，只用标准库 `urllib`，没有装 LangChain 这
 | 工具返回太长 / 失败怎么办 | `tools.py` 的 `_truncate()` 截到 3000 字符；失败返回错误文本当 Observation，不崩 |
 | RAG 是什么、为什么需要 | `rag_search_v2` 在 `docs/*.md` 里做 TF-IDF + BM25 混合向量检索，答案带来源文件、块号和分数；旧 `rag_search` 是关键词匹配，仅作兜底；不是 Embedding / Milvus |
 | Human-in-the-loop | 导出报告前先确认；`--yes` 才自动确认 |
-| Agent 怎么防死循环 | 最多 5 步；同一（工具，入参）重复算卡住，重规划最多 3 次，超了就按已有结果给结论；每步写 `output/trace.jsonl` |
+| Agent 怎么防死循环 | 最多 8 步；同一（工具，入参）重复算卡住，重规划最多 3 次，超了就按已有结果给结论；每步写 `output/trace.jsonl` |
 | SQL 安全 | `sql_query` 只允许 SELECT，遇到写操作关键字直接拒绝 |
 
 ## 文件说明
@@ -209,5 +220,5 @@ LLM 走 OpenAI 兼容接口，只用标准库 `urllib`，没有装 LangChain 这
 
 ## 简历上怎么写（可直接复制）
 
-- 独立开发数据分析 Agent（Python）：手写 ReAct 循环（最多 5 步、重规划最多 3 次防死循环），真 LLM Function Calling——把 5 个工具的 JSON Schema 发给模型，模型返回 JSON 选工具，解析校验失败时纠错重试最多 2 次；封装 SQL 查询、Pandas 分析、向量 RAG 检索、图表生成 5 个工具，支持自然语言提问查数、出图并给出结论；执行前按 JSON Schema 校验参数，写操作导出报告前需人工确认；每步 Thought / Action / Observation 写进 trace.jsonl 可复盘；另有 Streamlit 网页版可在线试用（部署见 DEPLOY.md）。
+- 独立开发数据分析 Agent（Python）：手写 ReAct 循环（最多 8 步、重规划最多 3 次防死循环），真 LLM Function Calling——把 5 个工具的 JSON Schema 发给模型，模型返回 JSON 选工具，解析校验失败时纠错重试最多 2 次；封装 SQL 查询、Pandas 分析、向量 RAG 检索、图表生成 5 个工具，支持自然语言提问查数、出图并给出结论；执行前按 JSON Schema 校验参数，写操作导出报告前需人工确认；每步 Thought / Action / Observation 写进 trace.jsonl 可复盘；另有 Streamlit 网页版可在线试用（部署见 DEPLOY.md）。
 - UCI Online Retail II 真实数据 10,000 行（2009-12 至 2010-12，总销售额 £209,459.34）上实测：品类第一 Home Decor £47,832.31（有名品类），最好月份 2010-10 £28,844.42；RAG 用 TF-IDF + BM25 混合检索（非 Embedding），20 道评测题检索 recall@3 100%、端到端通过率 100%（demo 模式，见 eval/eval.md）；项目已开源在 GitHub（demo / 原型，Agent 工具辅助编写，能读懂并讲清逻辑）。

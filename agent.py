@@ -5,9 +5,15 @@
   拿到 Observation 后进入下一步，直到规划器给出 final_answer。
 
 防死循环（面试常问的点）：
-  1. 最多跑 MAX_STEPS = 5 步，超了就停；
+  1. 最多跑 MAX_STEPS = 8 步，超了就停（2026-12-09 从 5 改到 8：
+     真 LLM 有时会先探一次表结构再汇总，5 步不够走到 final_answer）；
   2. 同一个（工具，入参）重复出现算一次“卡住”，触发重规划，最多重规划 3 次；
   3. 超过重规划次数就直接按已有 Observation 给结论，不再循环。
+
+收尾规则（2026-12-09 加深）：步数跑满还没收尾时，不直接说“没有拿到足够
+的信息”——先看最后一次数据类 Observation 里有没有已拿到的数字/表格，
+有就用它拼最终答案并注明是按已有结果收尾；只有确实一次有效数据都没拿到
+时才说无法给出结论。chart 的“图表已保存”提示不算数据。
 
 Trace：每一步的 Thought / Action / Action Input / Observation 都以 JSON
 写进 output/trace.jsonl（每行一个 JSON，不含任何 Key），方便复盘和面试时
@@ -26,15 +32,21 @@ from tools import TOOL_FUNCS, TOOLS, validate_tool_args
 BASE = Path(__file__).resolve().parent
 TRACE_PATH = BASE / "output" / "trace.jsonl"
 
-MAX_STEPS = 5
+MAX_STEPS = 8
 MAX_REPLANS = 3
 _MAX_OBS_CHARS = 4000  # trace 里单条 Observation 最多保留这么多字符
 
 
 def _final_from_obs(planner, question: str) -> str:
     """Demo 模式收尾：按问题类型，用最后一次数据 Observation 拼最终答案。"""
-    # 优先用数据类 Observation（chart 的“已保存”提示不算数据）
+    # 优先用数据类 Observation（chart 的“已保存”提示不算数据）。
+    # LLMPlanner.observe 也会维护 _data_obs / _last_obs（见 llm.py），
+    # 拿不到时再从 history 里取最后一条 Observation。
     obs = getattr(planner, "_data_obs", "") or getattr(planner, "_last_obs", "")
+    if not obs:
+        history = getattr(planner, "history", []) or []
+        if history:
+            obs = history[-1].removeprefix("Observation: ")
     if isinstance(planner, DemoPlanner) and planner.kind == "rag":
         return f"根据业务文档：\n{obs}\n\n（以上结论来自 docs/business.md 的检索结果，未编造。）"
     if isinstance(planner, DemoPlanner) and planner.kind == "trend":
@@ -42,10 +54,27 @@ def _final_from_obs(planner, question: str) -> str:
     if isinstance(planner, DemoPlanner):
         return f"按品类汇总的销售额如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n{obs}\n图表已保存到 output/chart.png。"
     # 真 LLM 模式：LLM 自己给了 final_answer，一般走不到这里；走到这里说明
-    # 循环被防死循环机制打断，按已有 Observation 收尾。
-    if obs:
+    # 循环被防死循环机制打断，按已有 Observation 收尾。只要最后一次数据
+    # Observation 里有内容（比如月度汇总表），就用它给结论，不要说“没有信息”；
+    # 只有确实一次有效数据都没拿到时，才说无法给出结论。
+    if obs and not obs.startswith("参数校验失败") and not obs.startswith("工具执行失败"):
         return f"根据已有工具结果：\n{obs}\n（已达步数 / 重规划上限，按已有结果收尾，未编造新数字。）"
     return "没有拿到足够的信息，无法给出结论。"
+
+
+def _is_data_obs(obs: str) -> bool:
+    """判断一条 Observation 是不是“数据类”结果（可用来拼最终答案）。
+
+    chart 的“图表已保存”提示、参数校验失败、工具执行失败都不算数据。
+    """
+    if not obs:
+        return False
+    return not (
+        obs.startswith("图表已保存")
+        or obs.startswith("参数校验失败")
+        or obs.startswith("工具执行失败")
+        or obs.startswith("重复步骤")
+    )
 
 
 def _write_trace(records) -> None:
@@ -135,8 +164,13 @@ def run(question: str, demo: bool = False) -> str:
                       "observation": last_obs[:_MAX_OBS_CHARS],
                       "timestamp": datetime.now(timezone.utc).isoformat()})
         planner.observe(last_obs)
+        # 给收尾留一条数据：不管规划器是哪种，agent 层都记下最后一次
+        # 数据类 Observation，步数跑满时 _final_from_obs 能用它拼答案。
+        if _is_data_obs(last_obs):
+            planner._data_obs = last_obs
+        planner._last_obs = last_obs
     else:
-        # for 循环跑满 5 步还没收尾
+        # for 循环跑满 8 步还没收尾
         print(f"提示：已达最大步数 {MAX_STEPS} 步，停止循环。")
 
     if not final_answer:

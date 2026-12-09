@@ -52,6 +52,13 @@ SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析 Agent，用 ReAct 方式工
 - 不要编数字，只能用工具返回的结果；需要画图时先拿到数据再调 chart。
 - action 只能是上面列出的工具名之一，action_input 必须符合对应 Schema。
 - 不知道就调工具查，不要猜。
+- 省步骤（重要）：品类/趋势问题直接调 pandas_analyze，一次拿完整汇总
+  ——问哪个品类卖得最好用 mode="by_category"，问月度趋势用 mode="monthly_trend"；
+  不要先用 sql_query 探表结构、不要查文件是否存在、不要抽样看几行。
+  业务规则问题直接调 rag_search_v2，不要先调别的工具。
+- 拿到完整表格后下一步就给 final_answer，不要再跑验证查询；只有某个数字
+  明显不对（比如为 0、为负、和问题对不上）时才可以再查一次。
+  画图是可选的：时间不够就先给结论，不要为了画图耗掉剩余步数。
 """
 
 MAX_LLM_RETRIES = 2  # 解析/校验失败后的纠错重试次数（不含第一次调用）
@@ -183,6 +190,8 @@ class LLMPlanner:
             tools_json=json.dumps(TOOLS, ensure_ascii=False, indent=2)
         )
         self.history = []  # 每步的 Observation 文本，供下一轮做上下文
+        self._last_obs = ""  # 最后一次 Observation（任何类型）
+        self._data_obs = ""  # 最后一次数据类 Observation（收尾拼答案用）
 
     def _post(self, messages) -> str:
         """一次 /chat/completions 调用，返回模型输出的 content 文本。
@@ -268,6 +277,11 @@ class LLMPlanner:
 
     def observe(self, observation: str) -> None:
         self.history.append(f"Observation: {observation}")
+        # 记下最后一次数据类 Observation，供 agent.py 步数跑满时收尾用。
+        # chart 的“图表已保存”提示不是数据，不覆盖 _data_obs。
+        self._last_obs = observation
+        if not observation.startswith("图表已保存"):
+            self._data_obs = observation
 
 
 class DemoPlanner:
