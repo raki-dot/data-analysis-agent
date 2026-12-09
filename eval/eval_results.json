@@ -1,0 +1,334 @@
+{
+  "generated_at": "2026-12-09T07:29:25.842638+00:00",
+  "retrieval": {
+    "n": 10,
+    "top_k": 3,
+    "recall@3": 1.0,
+    "keyword_hit_rate": 1.0
+  },
+  "end_to_end_demo": {
+    "n": 10,
+    "tool_call_accuracy": 1.0,
+    "pass_rate": 1.0
+  },
+  "llm_mode": "已跳过（环境变量里没有 LLM Key，不走真 LLM 模式）",
+  "retrieval_details": [
+    {
+      "id": "R1",
+      "question": "未开封商品几天内可以退货",
+      "expected_doc": "returns.md",
+      "top_sources": [
+        "returns.md",
+        "returns.md",
+        "business.md"
+      ],
+      "top_scores": [
+        0.9524,
+        0.9376,
+        0.7456
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R2",
+      "question": "生鲜水果能不能退货",
+      "expected_doc": "returns.md",
+      "top_sources": [
+        "returns.md",
+        "business.md",
+        "inventory.md"
+      ],
+      "top_scores": [
+        0.9855,
+        0.9111,
+        0.1909
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R3",
+      "question": "会员日满多少减多少",
+      "expected_doc": "promotions.md",
+      "top_sources": [
+        "promotions.md",
+        "business.md",
+        "promotions.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.2634,
+        0.1542
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R4",
+      "question": "饮料周三有什么优惠",
+      "expected_doc": "promotions.md",
+      "top_sources": [
+        "promotions.md",
+        "sales_policy.md",
+        "sales_policy.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.8962,
+        0.8837
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R5",
+      "question": "饮料的安全库存是多少件",
+      "expected_doc": "inventory.md",
+      "top_sources": [
+        "inventory.md",
+        "inventory.md",
+        "business.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.0791,
+        0.0482
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R6",
+      "question": "临期商品怎么处理",
+      "expected_doc": "inventory.md",
+      "top_sources": [
+        "inventory.md",
+        "customer_service.md",
+        "inventory.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.2544,
+        0.1082
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R7",
+      "question": "客服电话几声内要接听",
+      "expected_doc": "customer_service.md",
+      "top_sources": [
+        "customer_service.md",
+        "customer_service.md",
+        "returns.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.6087,
+        0.2679
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R8",
+      "question": "销售额按什么金额统计",
+      "expected_doc": "statistics.md",
+      "top_sources": [
+        "business.md",
+        "promotions.md",
+        "statistics.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.4583,
+        0.3816
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R9",
+      "question": "客单价怎么计算",
+      "expected_doc": "statistics.md",
+      "top_sources": [
+        "statistics.md",
+        "promotions.md",
+        "business.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.6052,
+        0.3885
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    },
+    {
+      "id": "R10",
+      "question": "店员可以直接打几折",
+      "expected_doc": "sales_policy.md",
+      "top_sources": [
+        "sales_policy.md",
+        "customer_service.md"
+      ],
+      "top_scores": [
+        1.0,
+        0.1969
+      ],
+      "doc_hit@3": true,
+      "keyword_hit": true,
+      "pass": true
+    }
+  ],
+  "end_to_end_details": [
+    {
+      "id": "E1",
+      "question": "未开封商品退货规则是什么",
+      "expected_tool": "rag_search",
+      "expected_answer_contains": "7 天内可退货",
+      "tools_called": [
+        "rag_search"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "根据业务文档：\n[business.md] ## 退货规则\n[business.md] - 退货规则：未开封商品 7 天内可退货，需保留小票。\n[business.md] - 退货规则：生鲜水果（苹果、香蕉、橙子）售出后不支持退货。\n[business.md] - 退货规则：退货金额按实付金额退回，促销赠品需一并退回。\n[customer_service.md] - 商品质量问题导致退货的，按实付金额退款并补偿一张 10 元代金券。\n[customer_service.md] - 顾客要求退货的，按《退货规则》执行，不得以“需要请示”为由拖延超过 24 小时。\n[inventory.md] - 临期商品售出后不支持退货，购买时收银员须口头提醒顾客（见《退货规则》）。\n[promotions.md] - 满减活动期间退货的，退款按退货商品分摊后的实付金额计算，不得重复享受满减。\n[returns.md] # 退货规则（示例文档）\n[returns.md] ## 可退货情形与期限\n\n（以上结论来自 docs/business.md 的检索结果，未编造。）"
+    },
+    {
+      "id": "E2",
+      "question": "水果退货规则是怎样的",
+      "expected_tool": "rag_search",
+      "expected_answer_contains": "不支持退货",
+      "tools_called": [
+        "rag_search"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "根据业务文档：\n[business.md] ## 退货规则\n[business.md] - 退货规则：未开封商品 7 天内可退货，需保留小票。\n[business.md] - 退货规则：生鲜水果（苹果、香蕉、橙子）售出后不支持退货。\n[business.md] - 退货规则：退货金额按实付金额退回，促销赠品需一并退回。\n[customer_service.md] - 商品质量问题导致退货的，按实付金额退款并补偿一张 10 元代金券。\n[customer_service.md] - 顾客要求退货的，按《退货规则》执行，不得以“需要请示”为由拖延超过 24 小时。\n[inventory.md] - 临期商品售出后不支持退货，购买时收银员须口头提醒顾客（见《退货规则》）。\n[promotions.md] - 满减活动期间退货的，退款按退货商品分摊后的实付金额计算，不得重复享受满减。\n[returns.md] # 退货规则（示例文档）\n[returns.md] ## 可退货情形与期限\n\n（以上结论来自 docs/business.md 的检索结果，未编造。）"
+    },
+    {
+      "id": "E3",
+      "question": "退货要保留什么凭证",
+      "expected_tool": "rag_search",
+      "expected_answer_contains": "小票",
+      "tools_called": [
+        "rag_search"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "根据业务文档：\n[business.md] ## 退货规则\n[business.md] - 退货规则：未开封商品 7 天内可退货，需保留小票。\n[business.md] - 退货规则：生鲜水果（苹果、香蕉、橙子）售出后不支持退货。\n[business.md] - 退货规则：退货金额按实付金额退回，促销赠品需一并退回。\n[customer_service.md] - 商品质量问题导致退货的，按实付金额退款并补偿一张 10 元代金券。\n[customer_service.md] - 顾客要求退货的，按《退货规则》执行，不得以“需要请示”为由拖延超过 24 小时。\n[inventory.md] - 临期商品售出后不支持退货，购买时收银员须口头提醒顾客（见《退货规则》）。\n[promotions.md] - 满减活动期间退货的，退款按退货商品分摊后的实付金额计算，不得重复享受满减。\n[returns.md] # 退货规则（示例文档）\n[returns.md] ## 可退货情形与期限\n\n（以上结论来自 docs/business.md 的检索结果，未编造。）"
+    },
+    {
+      "id": "E4",
+      "question": "哪个品类销售额最高",
+      "expected_tool": "pandas_analyze",
+      "expected_answer_contains": "销售额",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "按品类汇总的销售额如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n        category      销售额  订单数\n           Other 51793.23 2219\n      Home Decor 47832.31 2201\nKitchen & Dining 33476.23 1323\n            Bags 17734.17  798\n        Lighting 17272.33  719\n       Christmas  8776.58  385\n      Stationery  5952.86  488\n    Cards & Wrap  5627.08  473\n         Candles  5180.26  308\n    Toys & Games  4324.81  295\n     Accessories  3395.77  224\n          Garden  3393.80  178\n           Party  2229.56  100\n       Jewellery  "
+    },
+    {
+      "id": "E5",
+      "question": "各品类销售额是多少",
+      "expected_tool": "pandas_analyze",
+      "expected_answer_contains": "销售额",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "按品类汇总的销售额如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n        category      销售额  订单数\n           Other 51793.23 2219\n      Home Decor 47832.31 2201\nKitchen & Dining 33476.23 1323\n            Bags 17734.17  798\n        Lighting 17272.33  719\n       Christmas  8776.58  385\n      Stationery  5952.86  488\n    Cards & Wrap  5627.08  473\n         Candles  5180.26  308\n    Toys & Games  4324.81  295\n     Accessories  3395.77  224\n          Garden  3393.80  178\n           Party  2229.56  100\n       Jewellery  "
+    },
+    {
+      "id": "E6",
+      "question": "卖得最好的是哪个品类",
+      "expected_tool": "pandas_analyze",
+      "expected_answer_contains": "订单数",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "按品类汇总的销售额如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n        category      销售额  订单数\n           Other 51793.23 2219\n      Home Decor 47832.31 2201\nKitchen & Dining 33476.23 1323\n            Bags 17734.17  798\n        Lighting 17272.33  719\n       Christmas  8776.58  385\n      Stationery  5952.86  488\n    Cards & Wrap  5627.08  473\n         Candles  5180.26  308\n    Toys & Games  4324.81  295\n     Accessories  3395.77  224\n          Garden  3393.80  178\n           Party  2229.56  100\n       Jewellery  "
+    },
+    {
+      "id": "E7",
+      "question": "最近几个月销售额趋势如何",
+      "expected_tool": "pandas_analyze",
+      "expected_answer_contains": "销售额",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "月度销售额趋势如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n  month      销售额\n2009-12 16773.13\n2010-01 13141.24\n2010-02 12365.34\n2010-03 22306.17\n2010-04 12881.70\n2010-05 12323.48\n2010-06 13404.69\n2010-07 13579.89\n2010-08 12547.51\n2010-09 16005.97\n2010-10 28844.42\n2010-11 28387.46\n2010-12  6898.34\n图表已保存到 output/chart.png。"
+    },
+    {
+      "id": "E8",
+      "question": "月度销售额变化趋势",
+      "expected_tool": "chart",
+      "expected_answer_contains": "图表已保存到 output/chart.png",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "月度销售额趋势如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n  month      销售额\n2009-12 16773.13\n2010-01 13141.24\n2010-02 12365.34\n2010-03 22306.17\n2010-04 12881.70\n2010-05 12323.48\n2010-06 13404.69\n2010-07 13579.89\n2010-08 12547.51\n2010-09 16005.97\n2010-10 28844.42\n2010-11 28387.46\n2010-12  6898.34\n图表已保存到 output/chart.png。"
+    },
+    {
+      "id": "E9",
+      "question": "各月销售额是多少",
+      "expected_tool": "pandas_analyze",
+      "expected_answer_contains": "销售额",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "月度销售额趋势如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n  month      销售额\n2009-12 16773.13\n2010-01 13141.24\n2010-02 12365.34\n2010-03 22306.17\n2010-04 12881.70\n2010-05 12323.48\n2010-06 13404.69\n2010-07 13579.89\n2010-08 12547.51\n2010-09 16005.97\n2010-10 28844.42\n2010-11 28387.46\n2010-12  6898.34\n图表已保存到 output/chart.png。"
+    },
+    {
+      "id": "E10",
+      "question": "按品类汇总销售额并画图",
+      "expected_tool": "chart",
+      "expected_answer_contains": "图表已保存到 output/chart.png",
+      "tools_called": [
+        "pandas_analyze",
+        "chart"
+      ],
+      "tool_hit": true,
+      "answer_hit": true,
+      "pass": true,
+      "final_answer": "按品类汇总的销售额如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n        category      销售额  订单数\n           Other 51793.23 2219\n      Home Decor 47832.31 2201\nKitchen & Dining 33476.23 1323\n            Bags 17734.17  798\n        Lighting 17272.33  719\n       Christmas  8776.58  385\n      Stationery  5952.86  488\n    Cards & Wrap  5627.08  473\n         Candles  5180.26  308\n    Toys & Games  4324.81  295\n     Accessories  3395.77  224\n          Garden  3393.80  178\n           Party  2229.56  100\n       Jewellery  "
+    }
+  ]
+}

@@ -1,0 +1,150 @@
+"""ReAct 主循环：手写，不用 LangChain 黑盒，面试时能逐行讲清。
+
+流程（每一步）：
+  Thought -> Action -> Action Input -> Observation
+  拿到 Observation 后进入下一步，直到规划器给出 final_answer。
+
+防死循环（面试常问的点）：
+  1. 最多跑 MAX_STEPS = 5 步，超了就停；
+  2. 同一个（工具，入参）重复出现算一次“卡住”，触发重规划，最多重规划 3 次；
+  3. 超过重规划次数就直接按已有 Observation 给结论，不再循环。
+
+Trace：每一步的 Thought / Action / Action Input / Observation 都以 JSON
+写进 output/trace.jsonl（每行一个 JSON，不含任何 Key），方便复盘和面试时
+拿出来证明“Agent 是这样一步步跑的”。每次运行覆盖写一个新文件。
+
+Human-in-the-loop：导出报告属于写操作，在 app.py 里导出前先问用户确认，
+agent.py 本身不写文件（除了 trace 日志和 chart 工具的出图）。
+"""
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from llm import DemoPlanner, build_planner
+from tools import TOOL_FUNCS, TOOLS, validate_tool_args
+
+BASE = Path(__file__).resolve().parent
+TRACE_PATH = BASE / "output" / "trace.jsonl"
+
+MAX_STEPS = 5
+MAX_REPLANS = 3
+_MAX_OBS_CHARS = 4000  # trace 里单条 Observation 最多保留这么多字符
+
+
+def _final_from_obs(planner, question: str) -> str:
+    """Demo 模式收尾：按问题类型，用最后一次数据 Observation 拼最终答案。"""
+    # 优先用数据类 Observation（chart 的“已保存”提示不算数据）
+    obs = getattr(planner, "_data_obs", "") or getattr(planner, "_last_obs", "")
+    if isinstance(planner, DemoPlanner) and planner.kind == "rag":
+        return f"根据业务文档：\n{obs}\n\n（以上结论来自 docs/business.md 的检索结果，未编造。）"
+    if isinstance(planner, DemoPlanner) and planner.kind == "trend":
+        return f"月度销售额趋势如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n{obs}\n图表已保存到 output/chart.png。"
+    if isinstance(planner, DemoPlanner):
+        return f"按品类汇总的销售额如下（UCI Online Retail II 真实数据，金额为英镑 £）：\n{obs}\n图表已保存到 output/chart.png。"
+    # 真 LLM 模式：LLM 自己给了 final_answer，一般走不到这里；走到这里说明
+    # 循环被防死循环机制打断，按已有 Observation 收尾。
+    if obs:
+        return f"根据已有工具结果：\n{obs}\n（已达步数 / 重规划上限，按已有结果收尾，未编造新数字。）"
+    return "没有拿到足够的信息，无法给出结论。"
+
+
+def _write_trace(records) -> None:
+    """把 trace 记录写进 output/trace.jsonl（覆盖写，不含 Key）。"""
+    TRACE_PATH.parent.mkdir(exist_ok=True)
+    with TRACE_PATH.open("w", encoding="utf-8") as f:
+        for rec in records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def run(question: str, demo: bool = False) -> str:
+    """跑一次 ReAct，返回最终答案。中间过程直接打印，并写 trace.jsonl。"""
+    planner = build_planner(question, demo)
+    is_demo = isinstance(planner, DemoPlanner)
+    print(f"问题：{question}")
+    print(f"规划器：{'DemoPlanner（无 Key 演示，不是真 LLM 推理）' if is_demo else 'LLMPlanner（真 LLM Function Calling）'}")
+    print("-" * 40)
+
+    trace = []
+    seen = set()       # 已执行过的（工具，入参），用于发现重复
+    replans = 0
+    last_obs = ""
+    final_answer = ""
+
+    for step_no in range(1, MAX_STEPS + 1):
+        try:
+            step = planner.next_step(question)
+        except Exception as e:  # noqa: BLE001 - 规划器出错也按 Observation 处理，不崩
+            print(f"Step {step_no} 规划失败：{e}")
+            trace.append({"step": step_no, "error": f"规划失败：{e}",
+                          "timestamp": datetime.now(timezone.utc).isoformat()})
+            break
+
+        thought = step.get("thought", "")
+        print(f"Thought：{thought}")
+        if "final_answer" in step:
+            # DemoPlanner 的 final_answer 是空占位，用 Observation 拼答案；
+            # LLMPlanner 的 final_answer 是模型自己写的结论，直接用。
+            final_answer = step["final_answer"] or _final_from_obs(planner, question)
+            print(f"Final Answer：{final_answer}")
+            trace.append({"step": step_no, "thought": thought, "final_answer": final_answer,
+                          "timestamp": datetime.now(timezone.utc).isoformat()})
+            break
+
+        action = step.get("action", "")
+        args = step.get("action_input", {}) if isinstance(step.get("action_input"), dict) else {}
+        print(f"Action：{action}")
+        print(f"Action Input：{args}")
+
+        # 参数校验失败 -> 当作 Observation 反馈给规划器，让 LLM 纠错重试，
+        # 不直接执行工具，也不算一次成功的工具调用。
+        err = validate_tool_args(action, args) if action in TOOLS else f"未知工具 {action}，可用工具：{', '.join(TOOLS)}"
+        if err:
+            last_obs = f"参数校验失败：{err}，请按 JSON Schema 修正后重试。"
+            print(f"Observation：\n{last_obs}")
+            print("-" * 40)
+            trace.append({"step": step_no, "thought": thought, "action": action,
+                          "action_input": args, "observation": last_obs,
+                          "timestamp": datetime.now(timezone.utc).isoformat()})
+            planner.observe(last_obs)
+            continue
+
+        # 防死循环：重复步骤 -> 记一次重规划
+        key = (action, json.dumps(args, ensure_ascii=False, sort_keys=True))
+        if key in seen:
+            replans += 1
+            print(f"提示：检测到重复步骤，重规划第 {replans} 次（最多 {MAX_REPLANS} 次）。")
+            trace.append({"step": step_no, "thought": thought, "action": action,
+                          "action_input": args, "observation": "重复步骤，触发重规划",
+                          "replan": replans,
+                          "timestamp": datetime.now(timezone.utc).isoformat()})
+            if replans > MAX_REPLANS:
+                print("已超过重规划上限，停止循环，按已有结果给结论。")
+                break
+            planner.observe("提示：上一步与之前某步重复，请换一个工具或换一个入参，不要重复。")
+            continue
+        seen.add(key)
+
+        try:
+            last_obs = TOOL_FUNCS[action](args)
+        except Exception as e:  # noqa: BLE001
+            last_obs = f"工具执行失败：{e}"
+        print(f"Observation：\n{last_obs}")
+        print("-" * 40)
+        trace.append({"step": step_no, "thought": thought, "action": action,
+                      "action_input": args,
+                      "observation": last_obs[:_MAX_OBS_CHARS],
+                      "timestamp": datetime.now(timezone.utc).isoformat()})
+        planner.observe(last_obs)
+    else:
+        # for 循环跑满 5 步还没收尾
+        print(f"提示：已达最大步数 {MAX_STEPS} 步，停止循环。")
+
+    if not final_answer:
+        final_answer = _final_from_obs(planner, question) if last_obs else "没有拿到足够的信息，无法给出结论。"
+        print(f"Final Answer：{final_answer}")
+        trace.append({"step": "final", "final_answer": final_answer,
+                      "timestamp": datetime.now(timezone.utc).isoformat()})
+
+    _write_trace(trace)
+    print(f"Trace 已写入：{TRACE_PATH}")
+    return final_answer
