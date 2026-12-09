@@ -2,3 +2,6 @@ pandas>=2.0
 matplotlib>=3.6
 streamlit>=1.30
 scikit-learn>=1.3
+sentence-transformers>=3.0  # Embedding：all-MiniLM-L6-v2（384 维），需 torch（约 800MB+，见 rag.py）
+faiss-cpu>=1.9               # 向量库：IndexFlatIP 存 Embedding 向量
+numpy>=1.26

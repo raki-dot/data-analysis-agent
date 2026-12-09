@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .env
 output/
+logs/
+rag_index/index.faiss
+rag_index/embeddings.npy

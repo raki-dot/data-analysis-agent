@@ -58,6 +58,7 @@ def run_retrieval(questions: list[dict], top_k: int) -> list[dict]:
             "expected_doc": q["expected_doc"],
             "top_sources": sources,
             "top_scores": [h["score"] for h in hits],
+            "top_methods": [h.get("method", "?") for h in hits],
             "doc_hit@3": doc_hit,
             "keyword_hit": kw_hit,
             "pass": doc_hit and kw_hit,
@@ -134,6 +135,7 @@ def main() -> int:
 
     summary = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "retrieval_method": rag.describe(),
         "retrieval": {
             "n": n_ret, "top_k": args.top_k,
             "recall@3": round(recall3, 4),
@@ -165,16 +167,18 @@ def main() -> int:
         f"- 端到端工具调用准确率：{tool_acc:.0%}（{sum(r['tool_hit'] for r in e2e)}/{n_e2e}）",
         f"- 端到端通过率：{e2e_rate:.0%}（{sum(r['pass'] for r in e2e)}/{n_e2e}）",
         f"- LLM 模式：{llm_mode}",
+        f"- 检索方法：{rag.describe()}",
         "",
         "## 检索题明细",
         "",
-        "| 题号 | 问题 | 期望文档 | Top 3 来源 | 文档命中 | 关键词命中 |",
-        "|---|---|---|---|---|---|",
+        "| 题号 | 问题 | 期望文档 | Top 3 来源 | 文档命中 | 关键词命中 | 检索路 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in retrieval:
         md.append(f"| {r['id']} | {r['question']} | {r['expected_doc']} | "
                   f"{'、'.join(r['top_sources'])} | {'✅' if r['doc_hit@3'] else '❌'} | "
-                  f"{'✅' if r['keyword_hit'] else '❌'} |")
+                  f"{'✅' if r['keyword_hit'] else '❌'} | "
+                  f"{r['top_methods'][0] if r['top_methods'] else '-'} |")
     md += [
         "",
         "## 端到端题明细（--demo 模式）",
@@ -190,7 +194,8 @@ def main() -> int:
         "",
         "## 说明",
         "",
-        "- 检索用 rag.py 的 TF-IDF（字符 2–3 gram）+ 手写 BM25 混合分数，0.6 / 0.4 加权。",
+        "- 检索用 rag.py 的混合分数，0.6 / 0.4 加权；实际生效的路见上面“检索方法”一行",
+        "  （Embedding + FAISS 为主路，不可用时自动退回 TF-IDF + BM25，method 字段写明）。",
         "- 端到端跑的是 agent.run(demo=True)，DemoPlanner 是关键词规划器、不是真 LLM 推理；",
         "  rag 分支固定查“退货”，所以 E1–E3 只问退货类问题，促销类问题在 demo 下测不准。",
         "- sales.csv 当前为 UCI Online Retail II 10000 行数据（另一位协作者正在换大数据集），",

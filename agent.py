@@ -23,17 +23,18 @@ Human-in-the-loop：导出报告属于写操作，在 app.py 里导出前先问�
 agent.py 本身不写文件（除了 trace 日志和 chart 工具的出图）。
 """
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from llm import DemoPlanner, build_planner
+from config import MAX_REPLANS, MAX_STEPS
+from llm import DemoPlanner, UpstreamBusyError, build_planner
+from logging_utils import build_record, log_run
 from tools import TOOL_FUNCS, TOOLS, validate_tool_args
 
 BASE = Path(__file__).resolve().parent
 TRACE_PATH = BASE / "output" / "trace.jsonl"
 
-MAX_STEPS = 8
-MAX_REPLANS = 3
 _MAX_OBS_CHARS = 4000  # trace 里单条 Observation 最多保留这么多字符
 
 
@@ -85,23 +86,59 @@ def _write_trace(records) -> None:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def run(question: str, demo: bool = False) -> str:
-    """跑一次 ReAct，返回最终答案。中间过程直接打印，并写 trace.jsonl。"""
+def run(question: str, demo: bool = False, write_trace: bool = True) -> str:
+    """跑一次 ReAct，返回最终答案。中间过程直接打印，并写 trace.jsonl。
+
+    write_trace=False 时不写共享的 output/trace.jsonl（Streamlit 模式用，
+    trace 只留在调用方自己的会话里，见 run_with_meta 返回的 meta["trace"]）。
+    上游繁忙（429/502/503）时抛 UpstreamBusyError，调用方给友好提示并
+    提供“改用演示模式重试”，而不是悄悄收尾。
+    """
+    answer, _meta = run_with_meta(question, demo=demo, write_trace=write_trace)
+    return answer
+
+
+def run_with_meta(question: str, demo: bool = False,
+                  write_trace: bool = True) -> tuple[str, dict]:
+    """跑一次 ReAct，返回 (最终答案, meta)。
+
+    meta 字段：steps（跑了几步）、tools_used（按顺序去重的工具名）、
+    latency_ms、provider、model、usage（LLM 返回的 usage 字段，可能为空）、
+    success、error、trace（内存里的 trace 记录列表，与写文件的内
+    容一致）。每次运行都会往 logs/app.log 写一条结构化 JSON 日志
+    （写失败也不影响主流程）。
+    """
     planner = build_planner(question, demo)
     is_demo = isinstance(planner, DemoPlanner)
+    provider = getattr(planner, "provider", "demo")
+    model = getattr(planner, "model", "rule-planner")
     print(f"问题：{question}")
     print(f"规划器：{'DemoPlanner（无 Key 演示，不是真 LLM 推理）' if is_demo else 'LLMPlanner（真 LLM Function Calling）'}")
     print("-" * 40)
 
     trace = []
+    tools_used: list[str] = []
     seen = set()       # 已执行过的（工具，入参），用于发现重复
     replans = 0
     last_obs = ""
     final_answer = ""
+    error: str | None = None
+    busy_exc: UpstreamBusyError | None = None
+    steps_run = 0
+    started = time.monotonic()
 
     for step_no in range(1, MAX_STEPS + 1):
+        steps_run = step_no
         try:
             step = planner.next_step(question)
+        except UpstreamBusyError as e:
+            # 上游繁忙：记一条 trace，循环外写日志，然后把原始异常往上抛
+            # （调用方给友好提示 + 提供“改用演示模式重试”）。
+            error = f"上游服务繁忙（HTTP {e.status_code}）"
+            busy_exc = e
+            trace.append({"step": step_no, "error": error,
+                          "timestamp": datetime.now(timezone.utc).isoformat()})
+            break
         except Exception as e:  # noqa: BLE001 - 规划器出错也按 Observation 处理，不崩
             print(f"Step {step_no} 规划失败：{e}")
             trace.append({"step": step_no, "error": f"规划失败：{e}",
@@ -155,6 +192,8 @@ def run(question: str, demo: bool = False) -> str:
 
         try:
             last_obs = TOOL_FUNCS[action](args)
+            if action not in tools_used:
+                tools_used.append(action)
         except Exception as e:  # noqa: BLE001
             last_obs = f"工具执行失败：{e}"
         print(f"Observation：\n{last_obs}")
@@ -173,12 +212,33 @@ def run(question: str, demo: bool = False) -> str:
         # for 循环跑满 8 步还没收尾
         print(f"提示：已达最大步数 {MAX_STEPS} 步，停止循环。")
 
-    if not final_answer:
+    if not final_answer and error is None:
         final_answer = _final_from_obs(planner, question) if last_obs else "没有拿到足够的信息，无法给出结论。"
         print(f"Final Answer：{final_answer}")
         trace.append({"step": "final", "final_answer": final_answer,
                       "timestamp": datetime.now(timezone.utc).isoformat()})
 
-    _write_trace(trace)
-    print(f"Trace 已写入：{TRACE_PATH}")
-    return final_answer
+    latency_ms = (time.monotonic() - started) * 1000
+    usage = getattr(planner, "last_usage", {}) or {}
+    meta = {
+        "steps": steps_run,
+        "tools_used": tools_used,
+        "latency_ms": round(latency_ms, 1),
+        "provider": provider,
+        "model": model,
+        "usage": usage,
+        "success": error is None and bool(final_answer),
+        "error": error,
+        "trace": trace,
+    }
+    # 结构化日志：写失败也不影响主流程（log_run 内部吞 OSError）。
+    log_run(build_record(question, tools_used, steps_run, latency_ms,
+                         provider, model, usage, meta["success"], error))
+    if write_trace:
+        _write_trace(trace)
+        print(f"Trace 已写入：{TRACE_PATH}")
+    if busy_exc is not None:
+        # 上游繁忙：日志已写，trace 已落盘（CLI 模式），把原始异常
+        # （带真实状态码）抛给调用方处理回退。
+        raise busy_exc
+    return final_answer, meta

@@ -58,7 +58,7 @@ TOOLS = {
         },
     },
     "rag_search_v2": {
-        "description": "在 docs/ 业务文档里做向量检索（TF-IDF 字符 n-gram + 手写 BM25 混合，0.6/0.4 加权，取 Top 5），返回最相关的文本块，含来源文件与分数；比关键词 rag_search 更能处理同义问法，如退货期限、促销门槛、库存规则、统计口径。",
+        "description": "在 docs/ 业务文档里做向量检索（Embedding all-MiniLM-L6-v2 384 维 + FAISS 向量库，与手写 BM25 混合，0.6/0.4 加权，取 Top 5），返回最相关的文本块，含来源文件、块号、分数与实际检索路；比关键词 rag_search 更能处理同义问法，如退货期限、促销门槛、库存规则、统计口径。Embedding 不可用时自动退回 TF-IDF + BM25，并在结果里写明。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -202,13 +202,15 @@ def pandas_analyze(mode: str) -> str:
 
 
 def rag_search(query: str) -> str:
-    """关键词检索：按行匹配 docs/*.md，返回命中的段落。
+    """关键词检索：按行匹配 docs/*.md（跳过 docs/README.md 说明文档），返回命中的段落。
 
     诚实说明：这是关键词匹配，不是向量检索，没有 Embedding / 向量库。
-    下一步可做 BM25 排序或 Milvus 向量库，见 README“真 LLM 版”一节。
+    向量检索请用 rag_search_v2。
     """
     hits = []
     for md in sorted(DOCS_DIR.glob("*.md")):
+        if md.name == "README.md":
+            continue
         for line in md.read_text(encoding="utf-8").splitlines():
             if query.strip() and query.strip() in line:
                 hits.append(f"[{md.name}] {line.strip()}")
@@ -218,11 +220,13 @@ def rag_search(query: str) -> str:
 
 
 def rag_search_v2(query: str) -> str:
-    """向量检索 v2：TF-IDF（字符 2-3 gram）+ 手写 BM25 混合，0.6/0.4 加权，取 Top 5。
+    """向量检索 v2：Embedding（all-MiniLM-L6-v2，384 维）+ FAISS 向量库，
+    与手写 BM25 混合，0.6/0.4 加权，取 Top 5。
 
-    诚实说明：这是 TF-IDF 向量检索，不是 Embedding，没有 Milvus / FAISS，
-    没有 sentence-transformers。关键词行匹配只在混合检索返回空时作兜底。
-    返回格式：[来源文件#块号] 文本 (score=分数)，每块一段。
+    Embedding 不可用（没装 sentence-transformers / torch，或模型下载失败）
+    时自动退回 TF-IDF + BM25，并在结果里写明实际用的检索路；
+    关键词行匹配只在混合检索返回空时作兜底。
+    返回格式：[来源文件#块号] 文本 (score=分数 method=检索路)，每块一段。
     """
     try:
         import rag as _rag
@@ -233,7 +237,8 @@ def rag_search_v2(query: str) -> str:
         return f"在业务文档中没有找到与「{query}」相关的内容。"
     lines = []
     for h in hits:
-        lines.append(f"[{h['source']}#{h['chunk_id'].split('#')[-1]}] {h['text']} (score={h['score']})")
+        lines.append(f"[{h['source']}#{h['chunk_id'].split('#')[-1]}] {h['text']} "
+                     f"(score={h['score']} method={h.get('method', '?')})")
     return _truncate("\n\n".join(lines))
 
 

@@ -35,9 +35,24 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from config import MAX_TOKENS, UPSTREAM_BUSY_CODES
+
 # 工具定义在 tools.py，llm.py 只读它的 Schema，不反向依赖 agent.py。
 # 为避免循环导入（tools 不依赖 llm），这里直接 import 是安全的。
 from tools import TOOLS, validate_tool_args
+
+
+class UpstreamBusyError(RuntimeError):
+    """上游 LLM 服务繁忙（429/502/503）：可重试、不是配置错。
+
+    与普通 RuntimeError 的区别：调用方（agent.py / app_streamlit.py）
+    收到这个异常时，给用户看“上游服务繁忙，请稍后重试”，并提供
+    “改用演示模式重试”；其他错误（401/403/530 等）走原来的安全收尾。
+    """
+
+    def __init__(self, status_code: int, detail: str = "") -> None:
+        self.status_code = status_code
+        super().__init__(f"LLM 接口 HTTP {status_code}：{detail or '上游服务繁忙'}"[:300])
 
 SYSTEM_PROMPT_TEMPLATE = """你是一个数据分析 Agent，用 ReAct 方式工作。
 每一步只输出一个 JSON，不要输出其他文字、不要用 Markdown 代码块包裹：
@@ -192,6 +207,7 @@ class LLMPlanner:
         self.history = []  # 每步的 Observation 文本，供下一轮做上下文
         self._last_obs = ""  # 最后一次 Observation（任何类型）
         self._data_obs = ""  # 最后一次数据类 Observation（收尾拼答案用）
+        self.last_usage: dict = {}  # 最近一次 LLM 调用返回的 usage 字段（可能为空）
 
     def _post(self, messages) -> str:
         """一次 /chat/completions 调用，返回模型输出的 content 文本。
@@ -200,7 +216,8 @@ class LLMPlanner:
         禁用重定向；不把 Key 写进任何日志。
         """
         body = json.dumps(
-            {"model": self.model, "messages": messages, "temperature": 0}
+            {"model": self.model, "messages": messages, "temperature": 0,
+             "max_tokens": MAX_TOKENS}
         ).encode()
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions",
@@ -223,9 +240,17 @@ class LLMPlanner:
                 detail = e.read().decode(errors="ignore")[:300]
             except Exception:
                 pass
+            if e.code in UPSTREAM_BUSY_CODES:
+                # 429/502/503：上游繁忙，抛专用异常，让调用方给友好提示 +
+                # 提供“改用演示模式重试”，而不是当成普通失败收尾。
+                raise UpstreamBusyError(e.code, detail or e.reason) from e
             raise RuntimeError(f"LLM 接口 HTTP {e.code}：{detail or e.reason}") from e
         except urllib.error.URLError as e:
             raise RuntimeError(f"LLM 接口网络错误：{e.reason}") from e
+        # 记下用量（上游不返回时就是 {}，调用方显示 "usage not returned"）。
+        # 只存 token 数字，不存任何 Key 或正文。
+        usage = data.get("usage")
+        self.last_usage = usage if isinstance(usage, dict) else {}
         try:
             return data["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, TypeError) as e:
@@ -250,6 +275,10 @@ class LLMPlanner:
         for attempt in range(MAX_LLM_RETRIES + 1):
             try:
                 raw = self._post(messages)
+            except UpstreamBusyError:
+                # 上游繁忙（429/502/503）：不吞掉、不安全收尾，直接往上抛，
+                # 让调用方给友好提示并提供“改用演示模式重试”。
+                raise
             except RuntimeError as e:
                 # 接口本身失败（401/530/断网等）：不无限重试，直接安全收尾
                 return {

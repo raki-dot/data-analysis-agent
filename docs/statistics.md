@@ -1,13 +1,16 @@
 # 统计口径说明（示例文档）
 
 > 本文档为本项目演示用的示例规则，不是任何真实公司的政策；
-> 涉及的字段与口径对应 data/sales.csv 的合成示例数据。
+> 口径里的字段对应 data/sales.csv 的真实数据（UCI Online Retail II 抽样），
+> 退货、促销等期限与金额仍是示例规则，见 docs/returns_policy_note.md。
 
 ## 数据来源与字段
 
-- 数据文件为 data/sales.csv，共 200 行合成示例数据，字段为 date、category、product、quantity、amount、region。
-- date 为订单日期，格式 YYYY-MM-DD；category 为品类；product 为商品名。
-- quantity 为购买数量，amount 为实付金额（元），region 为销售区域，含华东、华中、华南、华北四个值。
+- 数据文件为 data/sales.csv，UCI Online Retail II 真实数据按 seed=42 抽样 10,000 行，
+  日期 2009-12-01 至 2010-12-09，总销售额 £209,459.34，字段为 date、category、product、quantity、amount、region。
+- date 为订单日期，格式 YYYY-MM-DD；category 为品类（Description 关键词映射的近似分类）；
+  product 为商品名；quantity 为购买数量；amount 为实付金额（英镑 £，Price × Quantity）；
+  region 为销售区域（国家，前 5 国保留原名，其余并入 Other，United Kingdom 占金额 83.6%）。
 
 ## 核心口径
 
@@ -24,7 +27,7 @@
 
 ## 品类与区域口径
 
-- 品类共 5 个：饮料、零食、日用品、文具、水果；商品归属以 category 字段为准。
-- 区域共 4 个：华东、华中、华南、华北；跨区域订单按收货区域归属，不重复统计。
-- 销量 Top 商品按 product 分组汇总 amount 排序，默认取前 5 名。
+- 品类为关键词映射的近似分类，主要有 Other（未命中桶，24.7%）、Home Decor、Kitchen & Dining、Lighting 等；商品归属以 category 字段为准。
+- 区域为国家：United Kingdom 占金额 83.6%，其余为 Germany、France、Spain、Australia 等及 Other。
+- 销量 Top 商品按 product 分组汇总 amount 排序，默认取前 5 名；“Manual”是手工调整行不是商品，分析时应剔除。
 - 品类占比等于该品类销售额除以全部品类销售额之和，占比保留一位小数。

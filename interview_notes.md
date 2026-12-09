@@ -56,7 +56,7 @@ try/except 里，异常变成“工具执行失败：……”；③ `llm.py` �
 太长要截断，不能全塞进上下文。本项目 `tools.py` 的 `_truncate()` 把工具返回
 截到 3000 字符，`agent.py` 写 trace 时单条 Observation 截到 4000 字符，
 并在截断处写明“结果过长，已截断”。更好的做法是先让工具做聚合
-（比如本项目的 `pandas_analyze` 只返回汇总表，不返回 200 行原始数据），
+（比如本项目的 `pandas_analyze` 只返回汇总表，不返回 10,000 行原始数据），
 而不是先拉全量再截。
 
 ## 6. 什么是幂等工具？为什么重要？
@@ -87,9 +87,11 @@ Agentic RAG 是把检索本身交给 Agent 决定：模型觉得知识不够时�
 查完觉得不够还能换关键词再查一次，查到的内容也可能再触发别的工具。
 本项目是“Agent + RAG 工具”：`rag_search_v2` 是 `tools.py` 里的一个工具，
 模型在 `llm.py` 的 ReAct 循环里自主决定要不要调它、用什么 query 调。
-老实说：本项目的 `rag_search_v2` 是 TF-IDF 向量检索 + 手写 BM25 混合（`rag.py`），
-不是 Embedding，没有 Milvus / FAISS，也没有 sentence-transformers；
-旧 `rag_search` 只是关键词匹配，仅作兜底。下一步才是换 Embedding + 向量库 + Rerank。
+本项目的 `rag_search_v2` 是真 Embedding 检索（`rag.py`，见第 11、16 题）：
+sentence-transformers all-MiniLM-L6-v2（384 维）+ FAISS 向量库，与手写 BM25
+混合 0.6/0.4；没装 torch 或模型下载失败时才自动退回 TF-IDF + BM25，
+结果里的 `method` 字段会写明实际用的哪一路。
+旧 `rag_search` 只是关键词匹配，仅作兜底。
 
 ## 9. Human-in-the-loop 应该放在什么时候？
 
@@ -103,8 +105,8 @@ Agentic RAG 是把检索本身交给 Agent 决定：模型觉得知识不够时�
 
 ## 10. Agent 怎么防死循环？
 
-三道防线，都在 `agent.py` 的 `run()` 里：① 硬上限，最多跑 `MAX_STEPS = 5` 步，
-跑满就停，按已有结果给结论；② 去重，同一个（工具，入参）重复出现算一次
+三道防线，都在 `agent.py` 的 `run()` 里：① 硬上限，最多跑 `MAX_STEPS = 8` 步，
+跑满就停，按已有结果给结论（2026-12-09 从 5 改到 8，见 README“真 LLM 版”一节）；② 去重，同一个（工具，入参）重复出现算一次
 “卡住”，记一次重规划，最多 `MAX_REPLANS = 3` 次，超了就停；
 ③ 每次循环都把上一步的 Observation 喂回模型，模型能看到“刚才这招已经试过、
 结果是什么”，而不是在真空中重复。Trace 也会记下来：每一步都写进
@@ -113,25 +115,34 @@ Agentic RAG 是把检索本身交给 Agent 决定：模型觉得知识不够时�
 
 ## 11. 向量 RAG 是怎么做的？TF-IDF 和 Embedding 有什么区别？
 
-本项目 `rag.py` 的做法：`docs/*.md` 先切块（约 400 字符/块，上一句重叠），
-再对每个块算两路分数——TF-IDF（sklearn，字符 2-3 gram）余弦相似度占 0.6，
+本项目 `rag.py` 的做法（v3 已换成真 Embedding，见第 16 题）：`docs/*.md`
+先切块（约 400 字符/块，上一句重叠），再对每个块算两路分数——Embedding
+（sentence-transformers all-MiniLM-L6-v2，384 维）余弦相似度占 0.6，
 手写 BM25（k1=1.5、b=0.75）占 0.4，各自 min-max 归一化后加权，取 Top 5，
 返回来源文件、块号和分数。TF-IDF 是把文本变成稀疏词频向量，靠“词有没有出现、
 出现多少次”算像不像；Embedding 是把文本变成稠密语义向量，靠“意思像不像”算，
 能处理同义词（比如“退款多久到账”和“原路退款到账时间”），TF-IDF 处理不了。
-本项目没用 Embedding（sentence-transformers 要装 torch 约 800MB），
-所以简历上只能写“TF-IDF + BM25 混合检索”，不能写“Embedding 向量库”。
+本项目现在主路就是 Embedding（模型约 90MB，torch 约 800MB+），TF-IDF 只保留作
+兜底——没装 torch、模型下载失败时自动退回，每条结果的 `method` 字段会写明。
+所以简历上现在可以写“Embedding + FAISS 向量库 + BM25 混合检索”，但要补一句
+“中文同义词召回仍有短板，见评测 R10”。
 
 ## 12. 混合检索和 Rerank 是怎么做的？评测怎么做？
 
-混合检索是两路分数加权：TF-IDF 对长文本稳定，BM25 对短查询友好，
-单一路都有短板，加权后 Top 5 更稳。本项目 `rag.py` 的 `RagIndex.search()` 就是
-0.6·TF-IDF + 0.4·BM25，Rerank 在这里就是按这个加权分重新排序取 Top 5，
-没有再用一个 LLM / 交叉编码器做第二轮重排，这是已知局限。
+混合检索是两路分数加权：Embedding 对语义相近的问法稳定，BM25 对短查询、
+关键词明确的问法友好，单一路都有短板，加权后 Top 5 更稳。本项目 `rag.py`
+的 `RagIndex.search()` 就是 0.6·Embedding + 0.4·BM25，Rerank 在这里就是按
+这个加权分重新排序取 Top 5，没有再用一个 LLM / 交叉编码器做第二轮重排，
+这是已知局限。
 评测在 `eval/`：20 道题，10 道检索题（期望文档 + 期望关键词）+ 10 道端到端题
 （期望工具 + 期望答案），`python eval/run_eval.py` 跑一遍出 `eval/eval.md`。
-实测（2026-12-09，demo 模式）：检索 recall@3 100%（10/10），端到端工具调用准确率
-100%（10/10），端到端通过率 100%（10/10）；LLM 模式因无 Key 跳过。
+实测（2026-12-09，demo 模式，Embedding 版）：检索 recall@3 90%（9/10），
+关键词命中率 80%（8/10），端到端工具调用准确率 100%（10/10），
+端到端通过率 100%（10/10）；LLM 模式因无 Key 跳过。
+唯一没命中的是 R10（“店员可以直接打几折”）：英文 Embedding 模型对中文“打几折”
+问法打分太低，换多语言模型可能是解法（未验证）；R8 在 v3 初测时没命中，
+重写 statistics.md 让统计口径与真实数据一致后重测已命中。
+recall 从 v2 的 100% 掉下来是实测结果，题库只有 10 道检索题，单题波动大。
 评测题要小心“题库过拟合”：这 20 道题是按现有文档写的，换文档要换题，
 recall@3 高不等于换个问法也高。
 
@@ -163,11 +174,64 @@ Top 商品与地区是按 product / region 分组取前 10 / 全部，附占比�
 ## 15. Streamlit 网页版怎么做的？怎么部署？
 
 `app_streamlit.py`：提问框 + 3 个示例问题按钮，默认演示模式（无 Key 可试），
-点运行就调 `agent.run()`，再读 `output/trace.jsonl` 把每步 Thought / Action /
-Observation 用 expander 展示，图表读 `output/chart.png`，RAG 来源单独成区，
-trace 可下载。部署见 `DEPLOY.md`：先推 GitHub，再到 share.streamlit.io 新建应用，
+点运行就调 `agent.run_with_meta()`，每步 Thought / Action / Observation
+用 expander 展示，图表读本会话生成的图字节，RAG 来源单独成区，
+trace 只存在本会话的 `st.session_state` 里、可下载，不写共享文件。
+加固（v3，`hardening.py` / `config.py` / `logging_utils.py`）：
+可选共享密码门禁（`APP_PASSWORD`，Secrets 或环境变量，未设置时横幅明示“演示模式”），
+每会话最多 20 问、真 LLM 调用每会话至少间隔 5 秒，每次运行记一行 JSON 日志到
+`logs/app.log`（gitignored），侧边栏有本会话小结（已问/成功/失败/累计 Tokens/平均耗时），
+上游 503/502/429 显示“上游服务繁忙，请稍后重试”并可一键改用演示模式重试。
+部署见 `DEPLOY.md`：先推 GitHub，再到 share.streamlit.io 新建应用，
 仓库 `raki-dot/data-analysis-agent`、分支 `main`、主文件 `app_streamlit.py`，
-Secrets 里配 `ODYFREE_API_KEY`（不要提交 `.env`），点 Deploy。
-本地冒烟用 `streamlit run app_streamlit.py` 打开 http://localhost:8501，
-实测返回 HTTP 200。注意：系统 Python 受 PEP 668 保护，直接 `pip install streamlit`
-会被拒绝，要用 venv 或 `--break-system-packages`，部署本身本次未做。
+Secrets 里配 `ODYFREE_API_KEY`（可选，真 LLM 用）和 `APP_PASSWORD`（可选，门禁）。
+2026-12-09 已部署上线：https://data-a-jyied5g4rnvp2mwufe85cs.streamlit.app/
+本地冒烟用 `streamlit run app_streamlit.py` 打开 http://localhost:8501。
+注意：系统 Python 受 PEP 668 保护，直接 `pip install streamlit`
+会被拒绝，要用 venv 或 `--break-system-packages`；免费版 Streamlit Cloud
+久不用会休眠，唤醒约 30–60 秒，是平台限制不是 bug。
+
+## 16. Embedding 和 TF-IDF 有什么区别？本项目用的是哪个？
+
+TF-IDF 是稀疏词频向量：文本变成“每个词出现多少次”的长向量，
+两个文本像不像只看词有没有重合，同义词、换种说法就认不出来
+（比如“退款多久到账”和“原路退款到账时间”没有相同词，TF-IDF 分数很低）。
+Embedding 是稠密语义向量：模型把整段文本压成几百维的实数向量，
+意思相近的文本在向量空间里离得近，同义词、换说法也能命中；
+代价是要一个预训练模型（本项目是 sentence-transformers
+all-MiniLM-L6-v2，384 维，约 90MB）和 torch（约 800MB+）。
+本项目 `rag.py` 现在主路就是 Embedding：chunk 先编码成 384 维向量，
+查询也编码后算余弦相似度；同时保留 TF-IDF 只当兜底——
+没装 torch、模型下载失败时自动退回 TF-IDF + BM25，
+每条检索结果的 `method` 字段会写明实际用的是哪一路，
+`rag.py` 的 `describe()` 也能一句话说清当前配置，面试被问到照实说，
+不要把兜底说成主路。
+
+## 17. 向量库为什么选 FAISS 而不是 ChromaDB？
+
+本项目只有几十个 chunk、单机离线跑、不需要按元数据过滤、也不需要常驻服务，
+FAISS 的 IndexFlatIP 是最简单的选择：faiss-cpu 一个轮子约 30MB 就能装，
+建索引就是 `IndexFlatIP(384)` + `add()`，落盘是 `write_index` / `read_index`，
+查询前把向量 L2 归一化，内积就等价于余弦相似度。
+ChromaDB 要拉 sqlite、onnx、服务层一整套依赖，适合的是“上万条向量、
+要按来源/时间过滤、要多进程共享”的场景，本项目用不上，多出来的依赖
+反而让部署变重。取舍要讲清：数据量上万、要元数据过滤、要持久服务时
+再换 ChromaDB / Milvus；FAISS 的短板是 IndexFlatIP 是暴力搜索
+（数据量大了要换 IVF / HNSW），以及它本身不存文本——
+本项目把 chunk 文本存在 `chunks.json`，向量存在 `index.faiss`，
+两边靠下标对齐，`meta.json` 记模型名和 chunk 哈希。
+
+## 18. 文档更新后索引怎么更新？怎么知道索引过期了？
+
+两层保障，都在 `rag.py` 和 `scripts/rebuild_rag_index.py` 里：
+① 自动发现：`RagIndex` 启动时算全部 chunk 的 SHA-256（chunk_id + 文本），
+和 `rag_index/meta.json` 里存的 `chunk_hash` 比对，对不上就自动重建，
+模型名对不上也一样重建，所以改了 docs/ 不用记着手动做任何事，
+下次查询自动就是新索引；② 手动重建：改完文档跑
+`python scripts/rebuild_rag_index.py`，它重新切块、重新编码、重建 FAISS 索引，
+最后打印块数、生效的检索路和索引总大小。注意三点：
+换 Embedding 模型必须重建（不同模型向量空间不兼容，meta 里的模型名就是防这个的）；
+索引文件很小（几十块 × 384 维 ≈ 100KB），`chunks.json` + `meta.json` 随仓库提交，
+`index.faiss` / `embeddings.npy` 是二进制、走不了文本快照推送，首次使用自动重建；
+要做增量更新（只编码新增/改动的 chunk、删掉失效的向量），本项目文档少，
+全量重建一次只要几秒，所以先用全量，这是已知取舍。
